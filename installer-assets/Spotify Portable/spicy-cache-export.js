@@ -1,6 +1,6 @@
-// Spicy Lyrics cache exporter.
+// Spicy Lyrics cache bridge.
 // Reads only the local Cache Storage entry that Spicy Lyrics already loaded.
-// It never performs a lyrics request and never reads Spotify credentials.
+// It never performs a lyrics request, reads Spotify credentials, or downloads files.
 (function spicyCacheExport() {
   "use strict";
 
@@ -30,56 +30,7 @@
     };
   }
 
-  function escapeXml(value) {
-    return String(value == null ? "" : value)
-      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-      .replace(/\"/g, "&quot;").replace(/'/g, "&apos;");
-  }
-
-  function time(sec) {
-    return Number(sec || 0).toFixed(3) + "s";
-  }
-
-  function buildTtml(track, lyrics) {
-    var lines = [];
-    var type = lyrics && lyrics.Type;
-    if (type === "Syllable" && Array.isArray(lyrics.Content)) {
-      lyrics.Content.forEach(function (line) {
-        var syllables = (line && line.Lead && line.Lead.Syllables || []).slice();
-        if (!syllables.length) return;
-        var begin = Math.min.apply(null, syllables.map(function (s) { return Number(s.StartTime || 0); }));
-        var end = Math.max.apply(null, syllables.map(function (s) { return Number(s.EndTime || s.StartTime || 0); }));
-        var body = syllables.map(function (s) {
-          return '<span begin="' + time(s.StartTime) + '" end="' + time(s.EndTime || s.StartTime) + '" itunes:isPartOfWord="' + (s.IsPartOfWord ? 'true' : 'false') + '">' + escapeXml(s.Text) + '</span>';
-        }).join("");
-        lines.push('<p begin="' + time(begin) + '" end="' + time(end) + '">' + body + '</p>');
-      });
-    } else if (lyrics && Array.isArray(lyrics.Lines)) {
-      lyrics.Lines.forEach(function (line) {
-        var text = line.Text || line.text || "";
-        if (text) lines.push("<p>" + escapeXml(text) + "</p>");
-      });
-    }
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' +
-      '<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="en">\n' +
-      '  <head><metadata><title>' + escapeXml(track.title) + '</title><artist>' + escapeXml(track.artist) + '</artist></metadata></head>\n' +
-      '  <body><div>' + lines.join("\n    ") + '</div></body>\n</tt>\n';
-  }
-
-  function safeName(value) {
-    return String(value || "untitled").replace(/[<>:"/\\|?*\x00-\x1F]/g, "_").replace(/[ .]+$/, "").slice(0, 160) || "untitled";
-  }
-
-  function downloadText(filename, text, type) {
-    var blob = new Blob([text], { type: type });
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement("a");
-    a.href = url; a.download = filename; a.style.display = "none";
-    document.body.appendChild(a); a.click();
-    setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 5000);
-  }
-
-  function saveJson(track, envelope) {
+  function publishLyrics(track, envelope) {
     var payload = {
       schema: "spicy-lyrics-cache-export/v1",
       exportedAt: new Date().toISOString(),
@@ -91,10 +42,7 @@
       },
       timedLyrics: envelope.Content,
     };
-    var name = track.id + " - " + safeName(track.title);
-    downloadText(name + ".json", JSON.stringify(payload, null, 2), "application/json");
-    downloadText(name + ".ttml", buildTtml(track, envelope.Content), "application/ttml+xml");
-    console.log("[spicy-cache-export] saved", name + ".json/.ttml", track.title);
+    console.log("[spicy-cache-export] cached lyrics ready", track.id, track.title);
     window.dispatchEvent(new CustomEvent("spicycacheexport", { detail: payload }));
   }
 
@@ -111,7 +59,7 @@
       var envelope = await response.json();
       if (!envelope || !envelope.Content || !envelope.CacheVersion) return;
       seen.add(track.uri);
-      saveJson(track, envelope);
+      publishLyrics(track, envelope);
     } catch (e) {
       console.warn("[spicy-cache-export] cache read failed", e);
     }
